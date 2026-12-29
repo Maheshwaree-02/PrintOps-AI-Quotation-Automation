@@ -1,0 +1,356 @@
+{
+  "name": "PrintOps — AI Quotation & Lead Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "printops-enquiry",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "3a55842a-1719-4647-9dd1-c08816734782",
+      "name": "Webhook",
+      "webhookId": "14513f03-45f8-40d7-a82c-932b42cf83e7"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst body = $json.body ?? $json;\n\n// Extract and standardize customer information\nconst customerName = String(body.customer_name ?? \"\").trim();\nconst email = String(body.email ?? \"\").trim().toLowerCase();\nconst requirement = String(body.requirement ?? \"\").trim();\n\nconst material = String(body.material ?? \"\").trim().toUpperCase();\n\nconst weight = Number(body.weight_grams);\nconst quantity = Number(body.quantity);\n\n// Validate mandatory fields\nif (!customerName) {\n  throw new Error(\"Customer name is required\");\n}\n\nif (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {\n  throw new Error(\"Valid customer email is required\");\n}\n\nif (!requirement) {\n  throw new Error(\"Requirement is missing\");\n}\n\nif (![\"PLA\", \"PETG\", \"ABS\"].includes(material)) {\n  throw new Error(\"Unsupported material\");\n}\n\nif (!Number.isFinite(weight) || weight <= 0) {\n  throw new Error(\"Weight must be greater than zero\");\n}\n\nif (!Number.isInteger(quantity) || quantity <= 0) {\n  throw new Error(\"Quantity must be a positive integer\");\n}\n\n// Return clean, standardized data\nreturn {\n  json: {\n    customer_name: customerName,\n    email,\n    requirement,\n    material,\n    weight_grams: weight,\n    quantity,\n    validation_status: \"VALID\",\n    source: \"webhook\"\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "f8158d92-2f32-4ec5-8f15-7c0592b4187f",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"contents\": [\n    {\n      \"parts\": [\n        {\n          \"text\": \"Extract the material, weight and quantity from this enquiry: I need 5 custom PLA 3D printed parts, each weighing 100 grams. Return JSON only.\"\n        }\n      ]\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "c9e9625a-056a-4dfd-8753-23217f4fe426",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2KH7Go2h3l80HDfh",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst materialRates = {\n  PLA: 3,\n  PETG: 4,\n  ABS: 3.5\n};\n\nconst finishingRates = {\n  standard: 0,\n  smooth: 200,\n  premium: 350\n};\n\n// Extract AI-generated information\nconst material = $json.material;\nconst weight = Number($json.weight_grams);\nconst quantity = Number($json.quantity);\n\n// Retrieve original customer details\nconst customer = $(\"Code in JavaScript\").item.json;\n\n// Pricing configuration\nconst setupFee = 150;\nconst finishingType = \"standard\";\n\nif (!materialRates[material]) {\n  throw new Error(\"Unsupported material\");\n}\n\nif (weight <= 0 || quantity <= 0) {\n  throw new Error(\"Invalid quotation inputs\");\n}\n\n// Calculate costs\nconst materialCost =\n  weight * quantity * materialRates[material];\n\nconst finishingCost =\n  finishingRates[finishingType];\n\nconst totalAmount =\n  materialCost + finishingCost + setupFee;\n\n// Return complete quotation data\nreturn {\n  json: {\n    lead_id: \"LEAD-\" + Date.now(),\n    customer_name: customer.customer_name,\n    email: customer.email,\n    material,\n    weight_grams: weight,\n    quantity,\n    finishing: finishingType,\n    material_cost: materialCost,\n    finishing_cost: finishingCost,\n    setup_fee: setupFee,\n    total_amount: totalAmount,\n    currency: \"INR\",\n    quotation_status: \"PENDING_APPROVAL\"\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "426951a3-2de0-4106-bec1-e4b5bddbffca",
+      "name": "Quotation Pricing Engine"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst responseText =\n  $json.candidates[0].content.parts[0].text;\n\nlet extracted;\n\ntry {\n  extracted = JSON.parse(responseText);\n} catch (error) {\n  throw new Error(\"Gemini returned invalid JSON\");\n}\n\n// Convert weight into a numeric value\nconst weightText = String(\n  extracted.weight_grams ?? extracted.weight ?? \"\"\n);\n\nconst weightMatch = weightText.match(/\\d+(\\.\\d+)?/);\n\nif (!weightMatch) {\n  throw new Error(\"Could not extract weight\");\n}\n\nconst weightGrams = Number(weightMatch[0]);\n\n// Validate AI output\nconst material = String(extracted.material).toUpperCase();\nconst quantity = Number(extracted.quantity);\n\nif (![\"PLA\", \"PETG\", \"ABS\"].includes(material)) {\n  throw new Error(\"Invalid material returned by AI\");\n}\n\nif (!Number.isFinite(weightGrams) || weightGrams <= 0) {\n  throw new Error(\"Invalid weight returned by AI\");\n}\n\nif (!Number.isInteger(quantity) || quantity <= 0) {\n  throw new Error(\"Invalid quantity returned by AI\");\n}\n\nreturn {\n  json: {\n    material,\n    weight_grams: weightGrams,\n    quantity,\n    ai_extraction_status: \"SUCCESS\"\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "1d116eb5-125f-41fd-9cc6-955803bbf8dc",
+      "name": "Gemini — AI extraction and parsing"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1cNWvvFvZQ473uwMGon4n7n5v0C5gNmc72DtWmIY_Tc8",
+          "mode": "list",
+          "cachedResultName": "PrintOps CRM",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1cNWvvFvZQ473uwMGon4n7n5v0C5gNmc72DtWmIY_Tc8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1490593161,
+          "mode": "list",
+          "cachedResultName": "Quotations",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1cNWvvFvZQ473uwMGon4n7n5v0C5gNmc72DtWmIY_Tc8/edit#gid=1490593161"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead_ID": "={{ $json.lead_id }}",
+            "Customer_Name": "={{ $json.customer_name }}",
+            "Email": "={{ $json.email }}",
+            "Material": "={{ $json.material }}",
+            "Weight_Grams": "={{ $json.weight_grams }}",
+            "Quantity": "={{ $json.quantity }}",
+            "Material_Cost": "={{ $json.material_cost }}",
+            "Finishing_Cost": "={{ $json.finishing_cost }}",
+            "Setup_Fee": "={{ $json.setup_fee }}",
+            "Total_Amount": "={{ $json.total_amount }}",
+            "Approval_Status": "={{ $json.quotation_status }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Lead_ID",
+              "displayName": "Lead_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Customer_Name",
+              "displayName": "Customer_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Material",
+              "displayName": "Material",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Weight_Grams",
+              "displayName": "Weight_Grams",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Quantity",
+              "displayName": "Quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Material_Cost",
+              "displayName": "Material_Cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Finishing_Cost",
+              "displayName": "Finishing_Cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Setup_Fee",
+              "displayName": "Setup_Fee",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Total_Amount",
+              "displayName": "Total_Amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Approval_Status",
+              "displayName": "Approval_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "6d1032d5-3b6f-4480-aa4d-958b5fec877a",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "35hIrwvQJ78Qr1WJ",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "sendTo": "manutalekar2005@gmail.com",
+        "subject": "PrintOps — Quotation Approval Required",
+        "message": "=\nPRINTOPS — QUOTATION REVIEW\n\nA new customer quotation requires your approval.\n\nCUSTOMER DETAILS\nName: {{ $json.customer_name }}\nEmail: {{ $json.email }}\n\nQUOTATION DETAILS\nLead ID: {{ $json.lead_id }}\nMaterial: {{ $json.material }}\nWeight per unit: {{ $json.weight_grams }} grams\nQuantity: {{ $json.quantity }}\n\nPRICE BREAKDOWN\nMaterial Cost: ₹{{ $json.material_cost }}\nFinishing Cost: ₹{{ $json.finishing_cost }}\nSetup Fee: ₹{{ $json.setup_fee }}\n\nTOTAL QUOTATION: ₹{{ $json.total_amount }}\n\nPlease review the quotation and choose Approve or Disapprove.\n\nPrintOps — AI Quotation & Lead Automation\n",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve Quotation",
+            "disapproveLabel": "Reject  Quotation"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "24e66052-9011-41dd-a166-88518482b824",
+      "name": "Send message and wait for response",
+      "webhookId": "5bc3cbf5-86a6-4900-bdef-c5e292135f5b",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "DvSisJgov1fHwaGT",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Gemini — AI extraction and parsing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini — AI extraction and parsing": {
+      "main": [
+        [
+          {
+            "node": "Quotation Pricing Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quotation Pricing Engine": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "21e11cd1-3da2-4d13-a0af-b3bd7d1e7d7a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1e74ace5d524b9bb2e07b7d980f4326dfc20e394c8b991b316e0cf838c2b8724"
+  },
+  "nodeGroups": [],
+  "id": "RAh38OdUlSMfkPhW",
+  "tags": []
+}
